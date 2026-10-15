@@ -1,0 +1,10 @@
+# fichiers générés par Python
+__pycache__/
+*.pyc
+
+# artefacts de build du package
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
