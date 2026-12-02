@@ -3,17 +3,29 @@
 
 import numpy as np
 
+
 class GradientDescent():
     """Descente de gradient avec régularisation optionnelle.
 
     Parameters
     ----------
     regularize : bool
-        Si True, la régularisation L2 est utilisée.
+        Si True, une régularisation est utilisée (choisie avec penalty).
     bias : bool
         Si True, une colonne de biais (constante 1) est ajoutée aux features.
     alpha : float > 0
         Pas d'apprentissage utilisé lors de la mise à jour des paramètres.
+    penalty : {'ridge', 'lasso', 'elasticnet'}
+        Type de régularisation utilisé si regularize=True.
+    lmb : float >= 0 or None
+        Coefficient de pénalité lambda. Si None, il est calculé comme dans
+        le TP1 : lmb = 0.2 * m / alpha.
+    rho : float in [0, 1]
+        Mélange pour Elastic Net (alpha du cours) : rho = 1 donne Ridge,
+        rho = 0 donne Lasso.
+    max_iter : int > 0
+        Nombre maximal d'itérations (sécurité : avec Lasso, le coût peut
+        osciller et ne jamais vérifier le critère d'arrêt).
 
     Attributes
     ----------
@@ -25,14 +37,28 @@ class GradientDescent():
         uniquement après l'appel à fit.
     """
 
-    def __init__(self, regularize=True, bias=True, alpha=3e-9):
+    def __init__(self, regularize=True, bias=True, alpha=3e-9,
+                 penalty='ridge', lmb=None, rho=0.5, max_iter=100000):
         self.regularize = regularize
         self.bias = bias
         self.alpha = alpha
+        self.penalty = penalty
+        self.lmb = lmb
+        self.rho = rho
+        self.max_iter = max_iter
 
-        # ✅ raise au lieu de print : le programme s'arrête si alpha est faux
+        # alpha doit être strictement positif
         if self.alpha <= 0:
             raise ValueError('Alpha parameter must be > 0. Here {}.'.format(alpha))
+
+        # penalty doit être une des trois méthodes connues
+        if self.penalty not in ('ridge', 'lasso', 'elasticnet'):
+            raise ValueError("penalty must be 'ridge', 'lasso' or 'elasticnet'. "
+                             "Here {}.".format(penalty))
+
+        # rho doit être entre 0 et 1
+        if not 0 <= self.rho <= 1:
+            raise ValueError('rho must be between 0 and 1. Here {}.'.format(rho))
 
         if regularize:
             self.epsilon = 1e-10
@@ -64,7 +90,7 @@ class GradientDescent():
         return np.square(yhat - y).sum() / (2 * y.shape[0])
 
     def regCostFunction(self, yhat, y, lmb, theta):
-        """Fonction de coût régularisée."""
+        """Fonction de coût régularisée (Ridge)."""
         return self.costFunction(yhat, y) + lmb / (2 * y.shape[0]) * np.square(theta).sum()
 
     def gradients(self, yhat, y, x):
@@ -72,7 +98,7 @@ class GradientDescent():
         return (((yhat - y) * x).sum(axis=0) / x.shape[0]).reshape(x.shape[1], 1)
 
     def regGradients(self, yhat, y, x, lmb, theta):
-        """Gradient de la fonction de coût régularisée."""
+        """Gradient de la fonction de coût régularisée (Ridge)."""
         return self.gradients(yhat, y, x) + lmb / x.shape[0] * theta
 
     def updateParameters(self, parameters, grads, alpha):
@@ -90,8 +116,72 @@ class GradientDescent():
         return np.abs(self.costFunction(yhat, y) - prevCostFct) >= epsilon * prevCostFct
 
     def testRegCostFct(self, yhat, y, lmb, theta, prevCostFct, epsilon):
-        """Idem testCostFct, avec la fonction de coût régularisée."""
+        """Idem testCostFct, avec la fonction de coût régularisée (Ridge)."""
         return np.abs(self.regCostFunction(yhat, y, lmb, theta) - prevCostFct) >= epsilon * prevCostFct
+
+    # ---------- Lasso (pénalité L1, cours slide 147) ----------
+
+    def lassoCostFunction(self, yhat, y, lmb, theta):
+        """Fonction de coût Lasso : coût + lmb/(2m) * somme des |theta|."""
+        return self.costFunction(yhat, y) + lmb / (2 * y.shape[0]) * np.abs(theta).sum()
+
+    def lassoGradients(self, yhat, y, x, lmb, theta):
+        """Gradient Lasso : la dérivée de |theta| est le signe de theta."""
+        return self.gradients(yhat, y, x) + lmb / (2 * x.shape[0]) * np.sign(theta)
+
+    def testLassoCostFct(self, yhat, y, lmb, theta, prevCostFct, epsilon):
+        """Idem testCostFct, avec la fonction de coût Lasso."""
+        return np.abs(self.lassoCostFunction(yhat, y, lmb, theta) - prevCostFct) >= epsilon * prevCostFct
+
+    # ---------- Elastic Net (mélange L1 + L2, cours slide 165) ----------
+
+    def elasticCostFunction(self, yhat, y, lmb, theta, rho):
+        """Fonction de coût Elastic Net.
+
+        rho correspond au alpha du cours : rho = 1 donne Ridge,
+        rho = 0 donne Lasso.
+        """
+        penalite = (1 - rho) * np.abs(theta).sum() + rho * np.square(theta).sum()
+        return self.costFunction(yhat, y) + lmb / (2 * y.shape[0]) * penalite
+
+    def elasticGradients(self, yhat, y, x, lmb, theta, rho):
+        """Gradient Elastic Net : mélange des gradients Lasso et Ridge."""
+        return self.gradients(yhat, y, x) + lmb / x.shape[0] * ((1 - rho) / 2 * np.sign(theta) + rho * theta)
+
+    def testElasticCostFct(self, yhat, y, lmb, theta, rho, prevCostFct, epsilon):
+        """Idem testCostFct, avec la fonction de coût Elastic Net."""
+        return np.abs(self.elasticCostFunction(yhat, y, lmb, theta, rho) - prevCostFct) >= epsilon * prevCostFct
+
+    # ---------- Choix de la pénalité ----------
+
+    def _penalized_cost(self, yhat, y, lmb, theta):
+        """Coût régularisé correspondant à self.penalty."""
+        if self.penalty == 'ridge':
+            return self.regCostFunction(yhat, y, lmb, theta)
+        elif self.penalty == 'lasso':
+            return self.lassoCostFunction(yhat, y, lmb, theta)
+        else:
+            return self.elasticCostFunction(yhat, y, lmb, theta, self.rho)
+
+    def _penalized_gradients(self, yhat, y, x, lmb, theta):
+        """Gradient régularisé correspondant à self.penalty."""
+        if self.penalty == 'ridge':
+            return self.regGradients(yhat, y, x, lmb, theta)
+        elif self.penalty == 'lasso':
+            return self.lassoGradients(yhat, y, x, lmb, theta)
+        else:
+            return self.elasticGradients(yhat, y, x, lmb, theta, self.rho)
+
+    def _penalized_test(self, yhat, y, lmb, theta, prevCostFct, epsilon):
+        """Critère d'arrêt correspondant à self.penalty."""
+        if self.penalty == 'ridge':
+            return self.testRegCostFct(yhat, y, lmb, theta, prevCostFct, epsilon)
+        elif self.penalty == 'lasso':
+            return self.testLassoCostFct(yhat, y, lmb, theta, prevCostFct, epsilon)
+        else:
+            return self.testElasticCostFct(yhat, y, lmb, theta, self.rho, prevCostFct, epsilon)
+
+    # ---------- Boucles de descente de gradient ----------
 
     def _classic_fit(self, features, target, parameters, predictions):
         """Boucle de descente de gradient sans régularisation.
@@ -116,7 +206,8 @@ class GradientDescent():
         count = 0
         self.cost_history_ = []
 
-        while self.testCostFct(predictions, target, costFct, self.epsilon):
+        while (self.testCostFct(predictions, target, costFct, self.epsilon)
+               and count < self.max_iter):
             count += 1
             costFct = self.costFunction(predictions, target)
             grads = self.gradients(predictions, target, features)
@@ -132,21 +223,28 @@ class GradientDescent():
     def _regularize_fit(self, features, target, parameters, predictions):
         """Boucle de descente de gradient avec régularisation.
 
+        La pénalité utilisée (ridge, lasso ou elasticnet) dépend de
+        self.penalty.
+
         Returns
         -------
         parameters : 2d sequence of float
             Les paramètres estimés.
         """
         m = target.shape[0]
-        lmb = (m * 0.2) / self.alpha
+        if self.lmb is None:
+            lmb = (m * 0.2) / self.alpha   # valeur du TP1
+        else:
+            lmb = self.lmb
         costFct = 0
         count = 0
         self.cost_history_ = []
 
-        while self.testRegCostFct(predictions, target, lmb, parameters, costFct, self.epsilon):
+        while (self._penalized_test(predictions, target, lmb, parameters, costFct, self.epsilon)
+               and count < self.max_iter):
             count += 1
-            costFct = self.regCostFunction(predictions, target, lmb, parameters)
-            grads = self.regGradients(predictions, target, features, lmb, parameters)
+            costFct = self._penalized_cost(predictions, target, lmb, parameters)
+            grads = self._penalized_gradients(predictions, target, features, lmb, parameters)
             parameters = self.updateParameters(parameters, grads, self.alpha)
             predictions = self.hypothesis(features, parameters)
             if count % 10 == 0:
@@ -198,3 +296,25 @@ class GradientDescent():
         if self.bias:
             new_features = self._add_bias(new_features)
         return self.hypothesis(new_features, self.parameters_)
+
+    def score(self, y_true, y_pred):
+        """Calcule le coefficient de détermination R².
+
+        Parameters
+        ----------
+        y_true : sequence of float
+            Les sorties réelles.
+        y_pred : sequence of float
+            Les sorties prédites par le modèle.
+
+        Returns
+        -------
+        r2 : float
+            Le coefficient de détermination (1 = prédiction parfaite).
+        """
+        y_true = np.asarray(y_true).ravel()
+        y_pred = np.asarray(y_pred).ravel()
+        my = np.mean(y_true)
+        SS_res = np.square(y_true - y_pred).sum()
+        SS_tot = np.square(y_true - my).sum()
+        return 1 - SS_res / SS_tot
