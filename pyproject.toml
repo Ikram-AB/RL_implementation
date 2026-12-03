@@ -23,3 +23,5 @@ packages = ["gradient"]
 # la version est lue dans le fichier gradient/__init__.py
 [tool.setuptools.dynamic]
 version = {attr = "gradient.__version__"}
+
+dependencies = ["numpy", "matplotlib"]

@@ -2,6 +2,7 @@
 #-*- coding: utf-8 -*-
 
 import numpy as np
+import matplotlib.pyplot as plt
 
 
 class GradientDescent():
@@ -26,6 +27,9 @@ class GradientDescent():
     max_iter : int > 0
         Nombre maximal d'itérations (sécurité : avec Lasso, le coût peut
         osciller et ne jamais vérifier le critère d'arrêt).
+    normalize : bool
+        Si True, les features sont centrées-réduites dans fit (moyenne 0,
+        écart-type 1), et la même transformation est appliquée dans predict.
 
     Attributes
     ----------
@@ -35,10 +39,17 @@ class GradientDescent():
     cost_history_ : list of float
         Valeur de la fonction de coût à chaque itération. Disponible
         uniquement après l'appel à fit.
+    mean_ : 1d sequence of float
+        Moyenne de chaque feature sur les données d'entraînement (si
+        normalize=True).
+    std_ : 1d sequence of float
+        Écart-type de chaque feature sur les données d'entraînement (si
+        normalize=True).
     """
 
     def __init__(self, regularize=True, bias=True, alpha=3e-9,
-                 penalty='ridge', lmb=None, rho=0.5, max_iter=100000):
+                 penalty='ridge', lmb=None, rho=0.5, max_iter=100000,
+                 normalize=False):
         self.regularize = regularize
         self.bias = bias
         self.alpha = alpha
@@ -46,6 +57,7 @@ class GradientDescent():
         self.lmb = lmb
         self.rho = rho
         self.max_iter = max_iter
+        self.normalize = normalize
 
         # alpha doit être strictement positif
         if self.alpha <= 0:
@@ -80,6 +92,25 @@ class GradientDescent():
         """
         intercept = np.ones(features.shape[0])
         return np.column_stack([features, intercept])
+
+    def _normalize(self, features):
+        """Centre et réduit les features avec mean_ et std_.
+
+        Pour chaque colonne j : x_j <- (x_j - moyenne_j) / ecart_type_j
+        (cours, slide 135). mean_ et std_ sont calculés dans fit, sur les
+        données d'entraînement uniquement.
+
+        Parameters
+        ----------
+        features : 2d sequence of float
+            Les variables d'entrée.
+
+        Returns
+        -------
+        features : 2d sequence of float
+            Les variables d'entrée centrées-réduites.
+        """
+        return (features - self.mean_) / self.std_
 
     def hypothesis(self, x, theta):
         """Modèle linéaire : prédictions = x @ theta."""
@@ -266,6 +297,14 @@ class GradientDescent():
         parameters : 2d sequence of float, optional
             Estimation initiale des paramètres. Si None, tirage aléatoire.
         """
+        if self.normalize:
+            features = np.asarray(features, dtype=float)
+            self.mean_ = features.mean(axis=0)
+            self.std_ = features.std(axis=0)
+            # une colonne constante a un écart-type nul : on évite de diviser par 0
+            self.std_[self.std_ == 0] = 1.0
+            features = self._normalize(features)
+
         if self.bias:
             features = self._add_bias(features)
 
@@ -293,6 +332,8 @@ class GradientDescent():
         predicted_labels : 2d sequence of float
             Les labels prédits.
         """
+        if self.normalize:
+            new_features = self._normalize(np.asarray(new_features, dtype=float))
         if self.bias:
             new_features = self._add_bias(new_features)
         return self.hypothesis(new_features, self.parameters_)
@@ -318,3 +359,84 @@ class GradientDescent():
         SS_res = np.square(y_true - y_pred).sum()
         SS_tot = np.square(y_true - my).sum()
         return 1 - SS_res / SS_tot
+
+    def plot(self, log_scale=False):
+        """Trace la courbe de convergence de la fonction de coût.
+
+        Parameters
+        ----------
+        log_scale : bool, optional
+            Si True, l'axe vertical est en échelle logarithmique (utile quand
+            le coût diminue très fortement au début).
+
+        Raises
+        ------
+        RuntimeError
+            Si fit n'a pas encore été appelé.
+        """
+        if not hasattr(self, 'cost_history_'):
+            raise RuntimeError('Appelez fit avant plot.')
+
+        plt.figure(figsize=(8, 5))
+        plt.plot(range(1, len(self.cost_history_) + 1), self.cost_history_)
+        plt.xlabel('Itération')
+        plt.ylabel('Fonction de coût')
+        if self.regularize:
+            plt.title('Convergence de la descente de gradient ({})'.format(self.penalty))
+        else:
+            plt.title('Convergence de la descente de gradient (sans régularisation)')
+        if log_scale:
+            plt.yscale('log')
+        plt.grid(True, alpha=0.3)
+        plt.show()
+
+    def plot_weights(self, feature_names=None, top=None):
+        """Trace le poids (coefficient) de chaque variable d'entrée.
+
+        Le biais n'est pas affiché. Les barres sont triées de la variable la
+        plus influente (plus grand coefficient en valeur absolue) à la moins
+        influente. Les poids ne sont comparables entre eux que si les
+        variables ont la même échelle (normalize=True).
+
+        Parameters
+        ----------
+        feature_names : sequence of str, optional
+            Noms des variables, dans l'ordre des colonnes. Si None, les
+            variables sont appelées x0, x1, ...
+        top : int, optional
+            Nombre de variables à afficher (les plus influentes). Si None,
+            toutes les variables sont affichées.
+
+        Raises
+        ------
+        RuntimeError
+            Si fit n'a pas encore été appelé.
+        """
+        if not hasattr(self, 'parameters_'):
+            raise RuntimeError('Appelez fit avant plot_weights.')
+
+        weights = np.asarray(self.parameters_, dtype=float).ravel()
+        if self.bias:
+            weights = weights[:-1]   # le biais est le dernier paramètre
+
+        if feature_names is None:
+            feature_names = ['x{}'.format(j) for j in range(len(weights))]
+        feature_names = np.asarray(feature_names)
+
+        # tri par influence décroissante
+        order = np.argsort(np.abs(weights))[::-1]
+        if top is not None:
+            order = order[:top]
+        order = order[::-1]   # la plus influente en haut du graphique
+
+        colors = ['tab:blue' if w >= 0 else 'tab:red' for w in weights[order]]
+        plt.figure(figsize=(8, max(3, 0.3 * len(order))))
+        plt.barh(feature_names[order], weights[order], color=colors)
+        plt.axvline(0, color='black', linewidth=0.8)
+        plt.xlabel('Poids (coefficient)')
+        if self.regularize:
+            plt.title('Poids des variables ({})'.format(self.penalty))
+        else:
+            plt.title('Poids des variables (sans régularisation)')
+        plt.tight_layout()
+        plt.show()
