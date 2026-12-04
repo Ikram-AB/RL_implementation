@@ -49,7 +49,7 @@ class GradientDescent():
 
     def __init__(self, regularize=True, bias=True, alpha=3e-9,
                  penalty='ridge', lmb=None, rho=0.5, max_iter=100000,
-                 normalize=False):
+                 normalize=False, verbose=False):
         self.regularize = regularize
         self.bias = bias
         self.alpha = alpha
@@ -58,6 +58,7 @@ class GradientDescent():
         self.rho = rho
         self.max_iter = max_iter
         self.normalize = normalize
+        self.verbose = verbose
 
         # alpha doit être strictement positif
         if self.alpha <= 0:
@@ -150,7 +151,7 @@ class GradientDescent():
         """Idem testCostFct, avec la fonction de coût régularisée (Ridge)."""
         return np.abs(self.regCostFunction(yhat, y, lmb, theta) - prevCostFct) >= epsilon * prevCostFct
 
-    # ---------- Lasso (pénalité L1, cours slide 147) ----------
+    # Lasso 
 
     def lassoCostFunction(self, yhat, y, lmb, theta):
         """Fonction de coût Lasso : coût + lmb/(2m) * somme des |theta|."""
@@ -164,14 +165,25 @@ class GradientDescent():
         """Idem testCostFct, avec la fonction de coût Lasso."""
         return np.abs(self.lassoCostFunction(yhat, y, lmb, theta) - prevCostFct) >= epsilon * prevCostFct
 
-    # ---------- Elastic Net (mélange L1 + L2, cours slide 165) ----------
+    # Elastic Net 
 
     def elasticCostFunction(self, yhat, y, lmb, theta, rho):
         """Fonction de coût Elastic Net.
 
         rho correspond au alpha du cours : rho = 1 donne Ridge,
         rho = 0 donne Lasso.
+
+        Returns
+        -------
+        cost : float
+            Un nombre qui mesure la qualité du modèle pour les paramètres
+            actuels : l'erreur de prédiction plus la pénalité sur la taille
+            des coefficients. Plus il est petit, meilleur est le modèle.
+            Il est utilisé dans _regularize_fit : par le critère d'arrêt
+            (testElasticCostFct) et pour remplir cost_history_ (tracé par plot).
+
         """
+        
         penalite = (1 - rho) * np.abs(theta).sum() + rho * np.square(theta).sum()
         return self.costFunction(yhat, y) + lmb / (2 * y.shape[0]) * penalite
 
@@ -183,7 +195,7 @@ class GradientDescent():
         """Idem testCostFct, avec la fonction de coût Elastic Net."""
         return np.abs(self.elasticCostFunction(yhat, y, lmb, theta, rho) - prevCostFct) >= epsilon * prevCostFct
 
-    # ---------- Choix de la pénalité ----------
+    # Choix de la pénalité 
 
     def _penalized_cost(self, yhat, y, lmb, theta):
         """Coût régularisé correspondant à self.penalty."""
@@ -212,7 +224,7 @@ class GradientDescent():
         else:
             return self.testElasticCostFct(yhat, y, lmb, theta, self.rho, prevCostFct, epsilon)
 
-    # ---------- Boucles de descente de gradient ----------
+    # Boucles de descente de gradient
 
     def _classic_fit(self, features, target, parameters, predictions):
         """Boucle de descente de gradient sans régularisation.
@@ -278,6 +290,7 @@ class GradientDescent():
             grads = self._penalized_gradients(predictions, target, features, lmb, parameters)
             parameters = self.updateParameters(parameters, grads, self.alpha)
             predictions = self.hypothesis(features, parameters)
+            # Tous les 10 tours, on affiche le coût, pour suivre la descente
             if count % 10 == 0:
                 print('%3i : cost function = {}'.format(costFct) % count)
             self.cost_history_.append(costFct)

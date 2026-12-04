@@ -7,9 +7,6 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gradient"
 description = "Descente de gradient pour la régression linéaire, avec régularisation Ridge, Lasso et Elastic Net"
-authors = [
-    {name = "Ikram NOM", email = "ton.email@exemple.fr"},
-]
 requires-python = ">=3.8"
 # dépendances installées automatiquement par pip lors de l'installation
 dependencies = ["numpy", "matplotlib"]
