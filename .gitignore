@@ -1,3 +1,7 @@
+cat > .gitignore << 'EOF'
 *.csv
 .ipynb_checkpoints/
-.DS_Storegradient_pkg/doc/_build/
+.DS_Store
+gradient_pkg/doc/_build/
+EOF
+cat .gitignore

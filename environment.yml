@@ -1,0 +1,14 @@
+name: gradient
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - numpy
+  - pandas
+  - scipy
+  - matplotlib
+  - pytest
+  - jupyter
+  - ipykernel
+  - sphinx
+  - pip
